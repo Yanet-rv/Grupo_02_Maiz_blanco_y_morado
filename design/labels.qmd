@@ -1,0 +1,109 @@
+---
+title: "experimental labels"
+format:
+  html:
+    toc: true
+    toc-location: left
+    number-sections: true
+    self-contained: true
+    output-file: "labels"
+editor_options: 
+  chunk_output_type: console
+execute: 
+  echo: true
+  message: false
+  warning: false
+---
+
+# Setup
+
+```{r}
+system("quarto -V")
+```
+
+
+```{r}
+#| label: setup
+
+source("https://inkaverse.com/setup.r")
+```
+
+## Field-book
+
+```{r}
+gs <- "https://docs.google.com/spreadsheets/d/16d6nxvclHl2uKL6vCbewQt8riAo-FMTAxstL-3GjT6I/edit?gid=1807701606#gid=1807701606" %>% 
+  as_sheets_id()
+
+fb <- gs %>% 
+  range_read(ss = .,sheet = "fb")
+
+#> Google fonts: https://fonts.google.com/
+
+font <- c("Merriweather Sans", "Permanent Marker", "Tillana")
+huito_fonts(font)
+```
+
+## Labels 
+
+```{r}
+label <- fb %>%
+  label_layout(size = c(5.2, 8.5)
+               , border_color = "forestgreen"
+               , border_width = 1.5
+               ) %>%
+  include_image(
+    value = "design/logo.png"
+    , size = c(2.6, 1.2)
+    , position = c(1.6, 8)
+    ) %>% 
+  include_image(
+    value = "https://huito.inkaverse.com/img/scale.pdf"
+    , size = c(3, 1)
+    , position = c(1.9, 5)
+    ) %>% 
+  include_barcode(
+    value = "qrcode"
+    , size = c(5, 5)
+    , position = c(2.6, 5.1)
+    ) %>% 
+  include_text(value = "codex"
+               , position = c(4.4, 8)
+               , size = 14
+               , color = "black"
+               , fontface = "bold"
+               , font = font[2]
+               ) %>% 
+  include_text(value = "Variedades"
+               , position = c(2.6, 2.3)
+               , size = 12
+               , color = "blue"
+               , font = font[1]
+               , prefix = "Var:"
+               ) %>% 
+  include_text(value = "pH"
+               , position = c(2.6, 1.8)
+               , size = 12
+               , color = "brown"
+               , font = font[1]
+               , prefix = "pH:"
+               ) %>% 
+  include_image(
+    value = "https://huito.inkaverse.com/img/scale.pdf"
+    , size = c(5, 1)
+    , position = c(2.6, 0.9)
+    # , opts = 'image_convert(type = "Grayscale")'
+    ) 
+
+label %>% label_print(mode = "preview")
+```
+
+```{r}
+#| eval: false
+
+label %>% 
+  label_print(mode = "complete"
+              , filename = "design/labels"
+              , paper = c( 21, 29.8)
+              , units = "cm"
+              )
+```
