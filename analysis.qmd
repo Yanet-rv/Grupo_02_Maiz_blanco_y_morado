@@ -1,136 +1,1259 @@
 ---
-title: ""
-author: ""
+title: "Analizar datos"
+author: "Yanet"
 format:
   html:
-    toc: true
-    toc-expand: true
-    toc-depth: 4
-    toc-location: left
     number-sections: true
-    self-contained: true
-    code-fold: true
-    output-file: "ESM"
-editor_options: 
-  chunk_output_type: console
-execute: 
-  warning: false
-  message: false
-  echo: true
+    toc: true         # (opcional) agrega tabla de contenido
+    toc-depth: 3      # (opcional) hasta qué nivel de títulos incluir
+editor: visual
 ---
 
-# Project Setup
+# Cargar librerías
 
 ```{r}
-#| label:  setup
 
-source('https://inkaverse.com/setup.r')
+source("https://inkaverse.com/setup.r")
+
+library(GerminaR)
+library(dplyr)
+library(ggplot2)
+library(GerminaR)
+library(knitr)
+
 ```
 
-# Data import
+# Cargar datos
 
 ```{r}
-gs <- "url" %>% 
-  as_sheets_id()
+
+gs <- ("https://docs.google.com/spreadsheets/d/16d6nxvclHl2uKL6vCbewQt8riAo-FMTAxstL-3GjT6I/edit?gid=1807701606#gid=1807701606") %>% 
+  as_sheets_id(url)
 
 fb <- gs %>% 
-  range_read(ss = .,sheet = "fb")
-```
+  range_read("fb") %>%
+  mutate(
+    across(1:cols, ~as.factor(.)),
+    qrcode = as.character(qrcode),
+    plots = as.integer(plots),
+    seeds = as.integer(seeds),
+  ) %>%
+  as.data.frame()
 
-# Research Objectives
 
-> Matrix URL
-
-## RO 1
-
-```{r}
-
-```
-
-## RO 2
-
-```{r}
+str(fb)
 
 ```
 
-# PCA
+
+# Objetivo específico 1
+
+## Porcentaje de germinación (grp)
+
+**Modelo lineal**
+
+$$grs = \mu + Variedad + pH + variedad * pH + block + e$$
+# 1. Calcular el porcentaje de germinación
 
 ```{r}
-#| eval: false
+library(dplyr)
+library(ggplot2)
+library(agricolae)
+library(tibble)
 
-dtx <- fb
+fb <- fb %>%
+  mutate(
+    variedad = factor(
+      trimws(as.character(variedad)),
+      levels = c("Blanco", "Morado")
+    ),
 
-# str(dtx)
+    Nivel_ph = factor(
+      trimws(as.character(Nivel_ph)),
+      levels = c("Ácido", "Neutro", "Alcalino")
+    ),
+
+    block = factor(block),
+
+    germinadas = rowSums(
+      across(ger_0_1:ger_7_1),
+      na.rm = TRUE
+    ),
+
+    grp = (germinadas / seeds) * 100,
+
+    tratamiento = interaction(
+      variedad,
+      Nivel_ph,
+      sep = " - ",
+      drop = TRUE
+    )
+  )
+```
+
+# 2. Comprueba que existan las seis combinaciones
+
+```{r}
+table(fb$variedad, fb$Nivel_ph)
+```
+
+# 3. ANOVA factorial correcto
+
+```{r}
+modelo_grp <- aov(
+  grp ~ variedad * Nivel_ph + block,
+  data = fb
+)
+
+summary(modelo_grp)
+```
+
+# 4. Comparación de las seis combinaciones
+
+```{r}
+modelo_grp_trat <- aov(
+  grp ~ tratamiento + block,
+  data = fb
+)
+
+mc_grp <- SNK.test(
+  modelo_grp_trat,
+  "tratamiento",
+  group = TRUE
+)
+
+mc_grp$groups
+```
+
+# 5. Preparar medias, error estándar y letras
+
+```{r}
+letras_grp <- mc_grp$groups %>%
+  as.data.frame() %>%
+  rownames_to_column("tratamiento") %>%
+  transmute(
+    tratamiento,
+    sig = groups
+  )
+
+graf_grp <- fb %>%
+  filter(
+    !is.na(grp),
+    !is.na(variedad),
+    !is.na(Nivel_ph)
+  ) %>%
+  group_by(
+    variedad,
+    Nivel_ph,
+    tratamiento
+  ) %>%
+  summarise(
+    media = mean(grp, na.rm = TRUE),
+    n = sum(!is.na(grp)),
+    se = sd(grp, na.rm = TRUE) / sqrt(n),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    tratamiento = as.character(tratamiento)
+  ) %>%
+  left_join(
+    letras_grp,
+    by = "tratamiento"
+  )
+
+graf_grp
+```
+
+# 6. Grafico porcentaje de germinacion
+
+```{r}
+ggplot(
+  graf_grp,
+  aes(
+    x = Nivel_ph,
+    y = media,
+    fill = variedad
+  )
+) +
+  geom_col(
+    position = position_dodge(width = 0.8),
+    width = 0.7,
+    color = "black",
+    linewidth = 0.7
+  ) +
+  geom_errorbar(
+    aes(
+      ymin = pmax(0, media - se),
+      ymax = media + se
+    ),
+    position = position_dodge(width = 0.8),
+    width = 0.20,
+    linewidth = 0.8
+  ) +
+  geom_text(
+    aes(
+      y = media + se + 4,
+      label = sig
+    ),
+    position = position_dodge(width = 0.8),
+    size = 5.5,
+    fontface = "bold"
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Blanco" = "#8e6",
+      "Morado" = "brown"
+    )
+  ) +
+  scale_y_continuous(
+    breaks = seq(0, 100, 20),
+    expand = expansion(mult = c(0, 0.12))
+  ) +
+  coord_cartesian(
+    ylim = c(0, 90),
+    clip = "off"
+  ) +
+  labs(
+    x = "Nivel de pH",
+    y = "Porcentaje de germinación (%)",
+    fill = "variedad"
+  ) +
+  theme_classic(base_size = 16) +
+  theme(
+    axis.title = element_text(face = "bold"),
+    axis.text = element_text(
+      face = "bold",
+      color = "black"
+    ),
+    legend.title = element_text(face = "bold"),
+    plot.margin = margin(10, 10, 10, 10)
+  )
+```
+
+
+## Tiempo medio de germinación (mgt)
+
+MODELO LINEAL
+
+$$mgt = \mu + Variedad + pH + variedad * 
+pH + block + e$$
+
+
+
+# 1. Calcular MGT para cada unidad experimental
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(agricolae)
+library(tibble)
+
+fb <- fb %>%
+  mutate(
+    variedad = factor(
+      variedad,
+      levels = c("Blanco", "Morado")
+    ),
+
+    Nivel_ph = factor(
+      Nivel_ph,
+      levels = c("Ácido", "Neutro", "Alcalino")
+    ),
+
+    block = factor(block),
+
+    total_germinadas =
+      ger_0_1 + ger_1_1 + ger_2_1 + ger_3_1 +
+      ger_4_1 + ger_5_1 + ger_6_1 + ger_7_1,
+
+    MGT = ifelse(
+      total_germinadas > 0,
+      (
+        ger_0_1 * 0 +
+        ger_1_1 * 1 +
+        ger_2_1 * 2 +
+        ger_3_1 * 3 +
+        ger_4_1 * 4 +
+        ger_5_1 * 5 +
+        ger_6_1 * 6 +
+        ger_7_1 * 7
+      ) / total_germinadas,
+      NA
+    )
+  )
+```
+
+
+#. 2 Anova
+
+```{r}
+modelo_mgt <- aov(
+  MGT ~ variedad * Nivel_ph + block,
+  data = fb
+)
+
+summary(modelo_mgt)
+```
+
+#. 3 Comparación de seis combinaciones
+
+```{r}
+fb <- fb %>%
+  mutate(
+    tratamiento = interaction(
+      variedad,
+      Nivel_ph,
+      sep = " - "
+    )
+  )
+
+modelo_mgt_trat <- aov(
+  MGT ~ tratamiento + block,
+  data = fb
+)
+
+mc_mgt <- SNK.test(
+  modelo_mgt_trat,
+  "tratamiento",
+  group = TRUE
+)
+
+mc_mgt$groups
+```
+
+# 4 Preparar letras, medias y error estándar
+
+```{r}
+letras_mgt <- mc_mgt$groups %>%
+  as.data.frame() %>%
+  rownames_to_column("tratamiento") %>%
+  transmute(
+    tratamiento,
+    sig = groups
+  )
+
+graf_mgt <- fb %>%
+  filter(!is.na(MGT)) %>%
+  group_by(variedad, Nivel_ph, tratamiento) %>%
+  summarise(
+    media = mean(MGT, na.rm = TRUE),
+    se = sd(MGT, na.rm = TRUE) /
+      sqrt(sum(!is.na(MGT))),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    tratamiento = as.character(tratamiento)
+  ) %>%
+  left_join(
+    letras_mgt,
+    by = "tratamiento"
+  )
+
+graf_mgt
+```
+
+#. 5. Gráfico con variedad, pH, colores y significancia
+
+```{r}
+ggplot(
+  graf_mgt,
+  aes(
+    x = Nivel_ph,
+    y = media,
+    fill = variedad
+  )
+) +
+  geom_col(
+    position = position_dodge(width = 0.8),
+    width = 0.8,
+    color = "black",
+    linewidth = 0.6
+  ) +
+  geom_errorbar(
+    aes(
+      ymin = pmax(0, media - se),
+      ymax = media + se
+    ),
+    position = position_dodge(width = 0.8),
+    width = 0.19,
+    linewidth = 0.8
+  ) +
+  geom_text(
+    aes(
+      y = media + se + 0.29,
+      label = sig
+    ),
+    position = position_dodge(width = 0.8),
+    size = 5.4,
+    fontface = "bold"
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Blanco" = "#E9C46A",
+      "Morado" = "#8E6BBE"
+    )
+  ) +
+  scale_y_continuous(
+    limits = c(
+      0,
+      max(graf_mgt$media + graf_mgt$se, na.rm = TRUE) + 1
+    ),
+    expand = expansion(mult = c(0, 0.2))
+  ) +
+  labs(
+    x = "Nivel de pH",
+    y = "Tiempo medio de germinación (días)",
+    fill = "variedad"
+  ) +
+  theme_classic(base_size = 16) +
+  theme(
+    axis.title = element_text(face = "bold"),
+    axis.text = element_text(
+      face = "bold",
+      color = "black"
+    ),
+    legend.title = element_text(face = "bold")
+  )
+```
+
+
+## Índice de sincronización (syn)
+
+MODELO LINEAL
+
+$$syn = \mu + Variedad + pH + variedad * pH + block  + e$$
+# 1. Preparar factores y calcular SYN
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(agricolae)
+library(tibble)
+
+fb <- fb %>%
+  mutate(
+    variedad = factor(
+      trimws(as.character(variedad)),
+      levels = c("Blanco", "Morado")
+    ),
+
+    Nivel_ph = case_when(
+      as.character(pH) == "5.5" ~ "Ácido",
+      as.character(pH) %in% c("7", "7.0") ~ "Neutro",
+      as.character(pH) == "8.5" ~ "Alcalino",
+      TRUE ~ trimws(as.character(Nivel_ph))
+    ),
+
+    Nivel_ph = factor(
+      Nivel_ph,
+      levels = c("Ácido", "Neutro", "Alcalino")
+    ),
+
+    block = factor(block)
+  ) %>%
+  rowwise() %>%
+  mutate(
+    syn = {
+      conteos <- c_across(ger_0_1:ger_7_1)
+      total <- sum(conteos, na.rm = TRUE)
+
+      if (total >= 2) {
+        sum(conteos * (conteos - 1), na.rm = TRUE) /
+          (total * (total - 1))
+      } else {
+        NA_real_
+      }
+    }
+  ) %>%
+  ungroup()
+
+```
+
+
+# 2. Comprueba los resultados:
+
+```{r}
+fb %>%
+  dplyr::select(variedad, Nivel_ph, block, syn)
+
+```
+
+# 3. ANOVA factorial
+
+```{r}
+modelo_syn <- aov(
+  syn ~ variedad * Nivel_ph + block,
+  data = fb
+)
+
+summary(modelo_syn)
+
+```
+
+# 4. Comparación de las seis combinaciones
+
+```{r}
+fb <- fb %>%
+  mutate(
+    tratamiento = interaction(
+      variedad,
+      Nivel_ph,
+      sep = " - ",
+      drop = TRUE
+    )
+  )
+
+modelo_syn_trat <- aov(
+  syn ~ tratamiento + block,
+  data = fb
+)
+
+mc_syn <- SNK.test(
+  modelo_syn_trat,
+  "tratamiento",
+  group = TRUE
+)
+
+mc_syn$groups
+
+```
+
+# 5. Preparar medias, errores y letras
+
+```{r}
+letras_syn <- mc_syn$groups %>%
+  as.data.frame() %>%
+  rownames_to_column("tratamiento") %>%
+  transmute(
+    tratamiento,
+    sig = groups
+  )
+
+graf_syn <- fb %>%
+  filter(
+    !is.na(syn),
+    !is.na(variedad),
+    !is.na(Nivel_ph)
+  ) %>%
+  group_by(
+    variedad,
+    Nivel_ph,
+    tratamiento
+  ) %>%
+  summarise(
+    media = mean(syn, na.rm = TRUE),
+    n = sum(!is.na(syn)),
+    se = sd(syn, na.rm = TRUE) / sqrt(n),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    tratamiento = as.character(tratamiento)
+  ) %>%
+  left_join(
+    letras_syn,
+    by = "tratamiento"
+  )
+
+graf_syn
+```
+
+# Gráfico con variedades, colores y significancia
+
+```{r}
+ggplot(
+  graf_syn,
+  aes(
+    x = Nivel_ph,
+    y = media,
+    fill = variedad
+  )
+) +
+  geom_col(
+    position = position_dodge(width = 0.8),
+    width = 0.7,
+    color = "black",
+    linewidth = 0.7
+  ) +
+  geom_errorbar(
+    aes(
+      ymin = pmax(0, media - se),
+      ymax = media + se
+    ),
+    position = position_dodge(width = 0.8),
+    width = 0.20,
+    linewidth = 0.8
+  ) +
+  geom_text(
+    aes(
+      y = media + se + 0.05,
+      label = sig
+    ),
+    position = position_dodge(width = 0.8),
+    size = 5.5,
+    fontface = "bold"
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Blanco" = "white",
+      "Morado" = "#8E6BBE"
+    )
+  ) +
+  scale_y_continuous(
+    breaks = seq(0, 1, 0.1),
+    expand = expansion(mult = c(0, 0.01))
+  ) +
+  coord_cartesian(
+    ylim = c(0, 1.01),
+    clip = "off"
+  ) +
+  labs(
+    x = "Nivel de pH",
+    y = "Índice de sincronización (SYN)",
+    fill = "variedad"
+  ) +
+  theme_classic(base_size = 16) +
+  theme(
+    axis.title = element_text(face = "bold"),
+    axis.text = element_text(
+      face = "bold",
+      color = "black"
+    ),
+    legend.title = element_text(face = "bold")
+  )
+```
+
+
+##. Longitud de radícula
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(agricolae)
+library(tibble)
+
+fb <- fb %>%
+  mutate(
+    variedad = factor(
+      trimws(as.character(variedad)),
+      levels = c("Blanco", "Morado")
+    ),
+
+    pH_num = as.numeric(
+      gsub(",", ".", as.character(pH))
+    ),
+
+    Nivel_ph = case_when(
+      pH_num == 5.5 ~ "Ácido",
+      pH_num == 7.0 ~ "Neutro",
+      pH_num == 8.5 ~ "Alcalino",
+      TRUE ~ NA_character_
+    ),
+
+    Nivel_ph = factor(
+      Nivel_ph,
+      levels = c("Ácido", "Neutro", "Alcalino")
+    ),
+
+    block = factor(block)
+  ) %>%
+
+  mutate(
+    across(
+      starts_with("lgr_7_"),
+      ~ as.numeric(as.character(.x))
+    )
+  ) %>%
+
+  rowwise() %>%
+  mutate(
+    radicula_cm = {
+      valores <- c_across(starts_with("lgr_7_"))
+
+      valores <- valores[
+        !is.na(valores) & valores > 0
+      ]
+
+      if (length(valores) == 0) {
+        NA_real_
+      } else {
+        mean(valores)
+      }
+    }
+  ) %>%
+  ungroup()
+```
+
+# 2. Comprueba los resultados:
+
+```{r}
+fb %>%
+  dplyr::select(
+    variedad,
+    Nivel_ph,
+    block,
+    radicula_cm
+  )
+```
+
+# 3.ANOVA factorial 
+
+```{r}
+modelo_radicula <- aov(
+  radicula_cm ~ variedad * Nivel_ph + block,
+  data = fb
+)
+
+summary(modelo_radicula)
+```
+
+# 4. Comparación de las seis combinaciones
+
+```{r}
+fb <- fb %>%
+  mutate(
+    tratamiento = interaction(
+      variedad,
+      Nivel_ph,
+      sep = " - ",
+      drop = TRUE
+    )
+  )
+
+modelo_radicula_trat <- aov(
+  radicula_cm ~ tratamiento + block,
+  data = fb
+)
+
+mc_radicula <- SNK.test(
+  modelo_radicula_trat,
+  "tratamiento",
+  group = TRUE
+)
+
+mc_radicula$groups
+```
+
+# 5 . Medias, error estándar y letras
+
+```{r}
+letras_radicula <- mc_radicula$groups %>%
+  as.data.frame() %>%
+  rownames_to_column("tratamiento") %>%
+  transmute(
+    tratamiento,
+    sig = groups
+  )
+
+graf_radicula <- fb %>%
+  filter(
+    !is.na(radicula_cm),
+    !is.na(variedad),
+    !is.na(Nivel_ph)
+  ) %>%
+  group_by(
+    variedad,
+    Nivel_ph,
+    tratamiento
+  ) %>%
+  summarise(
+    media = mean(radicula_cm, na.rm = TRUE),
+    n = sum(!is.na(radicula_cm)),
+    se = ifelse(
+      n > 1,
+      sd(radicula_cm, na.rm = TRUE) / sqrt(n),
+      0
+    ),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    tratamiento = as.character(tratamiento)
+  ) %>%
+  left_join(
+    letras_radicula,
+    by = "tratamiento"
+  )
+
+graf_radicula
+```
+
+# 6. Gráfico de longitud de radícula
+
+```{r}
+ggplot(
+  graf_radicula,
+  aes(
+    x = Nivel_ph,
+    y = media,
+    fill = variedad
+  )
+) +
+  geom_col(
+    position = position_dodge(width = 0.8),
+    width = 0.7,
+    color = "black",
+    linewidth = 0.8
+  ) +
+  geom_errorbar(
+    aes(
+      ymin = pmax(0, media - se),
+      ymax = media + se
+    ),
+    position = position_dodge(width = 0.8),
+    width = 0.15,
+    linewidth = 0.8
+  ) +
+  geom_text(
+    aes(
+      y = media + se + 0.15,
+      label = sig
+    ),
+    position = position_dodge(width = 0.8),
+    size = 5.5,
+    fontface = "bold"
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Blanco" = "#F4D353",
+      "Morado" = "#8E6BBE"
+    )
+  ) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.15))
+  ) +
+  labs(
+    x = "Nivel de pH",
+    y = "Longitud de la radícula (cm)",
+    fill = "Variedad"
+  ) +
+  theme_classic(base_size = 16) +
+  theme(
+    axis.title = element_text(face = "bold"),
+    axis.text = element_text(
+      face = "bold",
+      color = "black"
+    ),
+    legend.title = element_text(face = "bold")
+  )
+```
+
+
+
+## PCA
+
+```{r}
+
+library(dplyr)
+library(ggplot2)
+library(ggrepel)
+library(patchwork)
+library(tibble)
+
+# 1. Promedios por cada combinación variedad × pH
+pca_datos <- fb %>%
+  dplyr::filter(
+    !is.na(variedad),
+    !is.na(Nivel_ph),
+    !is.na(grp),
+    !is.na(MGT),
+    !is.na(syn),
+    !is.na(radicula_cm)
+  ) %>%
+  dplyr::group_by(variedad, Nivel_ph) %>%
+  dplyr::summarise(
+    grp = mean(grp, na.rm = TRUE),
+    MGT = mean(MGT, na.rm = TRUE),
+    syn = mean(syn, na.rm = TRUE),
+    radicula_cm = mean(radicula_cm, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  dplyr::mutate(
+    variedad = factor(
+      variedad,
+      levels = c("Blanco", "Morado")
+    ),
+    Nivel_ph = factor(
+      Nivel_ph,
+      levels = c("Ácido", "Neutro", "Alcalino")
+    )
+  )
+
+pca_datos
+```
+
+
+
+```{r}
+modelo_pca <- prcomp(
+  pca_datos %>%
+    dplyr::select(
+      grp,
+      MGT,
+      syn,
+      radicula_cm
+    ),
+  center = TRUE,
+  scale. = TRUE
+)
+
+summary(modelo_pca)
+```
+
+
+```{r}
+varianza <- (
+  modelo_pca$sdev^2 /
+    sum(modelo_pca$sdev^2)
+) * 100
+```
+
+```{r}
+variables_pca <- as.data.frame(
+  sweep(
+    modelo_pca$rotation[, 1:2, drop = FALSE],
+    2,
+    modelo_pca$sdev[1:2],
+    FUN = "*"
+  )
+) %>%
+  tibble::rownames_to_column("variable") %>%
+  dplyr::mutate(
+    cos2 = PC1^2 + PC2^2,
+
+    etiqueta = dplyr::case_when(
+      variable == "grp" ~ "GRP",
+      variable == "MGT" ~ "MGT",
+      variable == "syn" ~ "SYN",
+      variable == "radicula_cm" ~ "Longitud de radícula",
+      TRUE ~ variable
+    )
+  )
+```
+
+
+```{r}
+circulo <- data.frame(
+  angulo = seq(0, 2 * pi, length.out = 400)
+) %>%
+  dplyr::mutate(
+    PC1 = cos(angulo),
+    PC2 = sin(angulo)
+  )
+      
   
-mv <- PCA(X = dtx, scale.unit = T, graph = F)
-
-fviz_pca_var(mv, col.var = "cos2"
-             , gradient.cols = inti:::paleta()
-             , repel = TRUE
-             )
-
-var <- plot.PCA(mv, choix = c("var"), cex=0.7, )
-
-ind <- plot.PCA(mv, choix = c("ind")
-                , cex = 0.5
-                , label = "ind"
-                , invisible = "quali"
-                )
-
-plot <- list(var, ind) %>% 
-  plot_grid(plotlist = ., ncol = 2, labels = "auto") %>% 
-  ggsave(plot = ., "manuscript/PCA.jpg", units = "cm"
-                , width = 30, height = 15)
-
-plot %>% include_graphics()
-
-pcainfo <- factoextra::get_pca(mv)
-
-sink("files/pca.txt")
-cat("\nPrincipal Component Analysis Results\n")
-summary(mv, nbelements = Inf, nb.dec = 2)
-cat("\nCorrelations between variables and dimensions\n")
-mv$cor
-cat("\nContributions of the variables\n")
-mv$contrib
-sink()
-
-cls <- HCPC(mv, graph = F
-            , nb.clust = -1
-            , metric = "euclidean"
-            , method = "ward"
-            )
-
-sink("files/hcpc.txt")
-cat("\nHierarchical Clustering on Principal Components\n")
-cls$call$t$tree
-cls$desc.ind
-cls$desc.var
-sink()
-
-map <- \() {plot(cls, choice = "map", draw.tree = FALSE)}
-cir <- fviz_dend(cls, type = "circular", cex = 0.5)
-
-plot <- list(map, cir) %>% 
-  plot_grid(plotlist = ., ncol = 2, labels = "auto") %>% 
-  ggsave(plot = ., "manuscript/HCPC.jpg", units = "cm"
-                , width = 30, height = 15)
-
-plot %>% include_graphics()
 ```
 
-# References
+```{r}
+grafico_variables <- ggplot() +
 
-Broman, K. W., & Woo, K. H. (2017). Data organization in spreadsheets. The American Statistician, 72(1), 2–10. https://doi.org/10.1080/00031305.2017.1375989
+  geom_path(
+    data = circulo,
+    aes(x = PC1, y = PC2),
+    color = "gray70",
+    linewidth = 0.8
+  ) +
 
-Zuur, A. F., Ieno, E. N., & Elphick, C. S. (2009). A protocol for data exploration to avoid common statistical problems. Methods in Ecology and Evolution, 1(1), 3–14. https://doi.org/10.1111/j.2041-210x.2009.00001.x
+  geom_hline(
+    yintercept = 0,
+    linetype = "dashed",
+    color = "gray40"
+  ) +
 
-Francoishusson. (2017, July 13). PCA course using FactoMineR | R-bloggers. R-bloggers. https://www.r-bloggers.com/2017/07/pca-course-using-factominer/
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    color = "gray40"
+  ) +
 
-Kozak, M., & Piepho, H. (2017). What’s normal anyway? Residual plots are more telling than significance tests when checking ANOVA assumptions. Journal of Agronomy and Crop Science, 204(1), 86–98. https://doi.org/10.1111/jac.12220
+  geom_segment(
+    data = variables_pca,
+    aes(
+      x = 0,
+      y = 0,
+      xend = PC1,
+      yend = PC2,
+      color = cos2
+    ),
+    arrow = arrow(
+      length = grid::unit(0.20, "cm")
+    ),
+    linewidth = 0.9
+  ) +
 
-Tanaka, E., & Hui, F. K. C. (2019). Symbolic formulae for linear mixed models. In Communications in computer and information science (pp. 3–21). https://doi.org/10.1007/978-981-15-1960-4_1
+  geom_text_repel(
+    data = variables_pca,
+    aes(
+      x = PC1,
+      y = PC2,
+      label = etiqueta,
+      color = cos2
+    ),
+    size = 4,
+    fontface = "bold",
+    show.legend = FALSE
+  ) +
 
-Schielzeth, H., Dingemanse, N. J., Nakagawa, S., Westneat, D. F., Allegue, H., Teplitsky, C., Réale, D., Dochtermann, N. A., Garamszegi, L. Z., & Araya‐Ajoy, Y. G. (2020). Robustness of linear mixed‐effects models to violations of distributional assumptions. Methods in Ecology and Evolution, 11(9), 1141–1152. https://doi.org/10.1111/2041-210x.13434
+  scale_color_gradientn(
+    colours = c(
+      "#6A5ACD",
+      "#F8766D",
+      "#7CAE00"
+    ),
+    name = expression(cos^2)
+  ) +
 
-Jambor, H. K. (2025). A checklist for designing and improving the visualization of scientific data. Nature Cell Biology, 27(6), 879–883. https://doi.org/10.1038/s41556-025-01684-z
+  coord_equal(
+    xlim = c(-1.1, 1.1),
+    ylim = c(-1.1, 1.1)
+  ) +
+
+  labs(
+    title = "Gráfico PCA de variables",
+    x = paste0(
+      "Dim1 (",
+      round(varianza[1], 1),
+      "%)"
+    ),
+    y = paste0(
+      "Dim2 (",
+      round(varianza[2], 1),
+      "%)"
+    )
+  ) +
+
+  theme_classic(base_size = 13) +
+
+  theme(
+    plot.title = element_text(
+      face = "bold",
+      hjust = 0.5
+    ),
+    axis.title = element_text(face = "bold"),
+    axis.text = element_text(color = "black")
+  )
+```
+
+
+
+```{r}
+individuos_pca <- as.data.frame(
+  modelo_pca$x[, 1:2]
+) %>%
+  dplyr::bind_cols(
+    pca_datos %>%
+      dplyr::select(
+        variedad,
+        Nivel_ph
+      )
+  )
+```
+
+
+
+
+```{r}
+grafico_individuos <- ggplot(
+  individuos_pca,
+  aes(
+    x = PC1,
+    y = PC2,
+    fill = variedad,
+    shape = Nivel_ph
+  )
+) +
+
+  geom_hline(
+    yintercept = 0,
+    linetype = "dashed",
+    color = "gray40"
+  ) +
+
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    color = "gray"
+  ) +
+
+  geom_point(
+    size = 7,
+    color = "black",
+    stroke = 0.6
+  ) +
+
+  scale_fill_manual(
+    values = c(
+      "Blanco" = "#F4D35E",
+      "Morado" = "#8E6BBE"
+    )
+  ) +
+
+  scale_shape_manual(
+    values = c(
+      "Ácido" = 21,
+      "Neutro" = 24,
+      "Alcalino" = 22
+    )
+  ) +
+
+  labs(
+    title = "Gráfico PCA de individuos",
+    x = paste0(
+      "Dim1 (",
+      round(varianza[1], 1),
+      "%)"
+    ),
+    y = paste0(
+      "Dim2 (",
+      round(varianza[2], 1),
+      "%)"
+    ),
+    fill = "Variedad",
+    shape = "Nivel de pH"
+  ) +
+
+  theme_classic(base_size = 13) +
+
+  theme(
+    plot.title = element_text(
+      face = "bold",
+      hjust = 0.5
+    ),
+    axis.title = element_text(face = "bold"),
+    axis.text = element_text(color = "black"),
+    legend.title = element_text(face = "bold")
+  )
+```
+
+```{r}
+grafico_pca_final <- grafico_variables +
+  grafico_individuos +
+  plot_annotation(
+    tag_levels = "a"
+  )
+
+grafico_pca_final
+```
+
+
+
+
+ulyimo
+
+
+```{r}
+
+grafico_individuos <- ggplot(
+  individuos_pca,
+  aes(
+    x = PC1,
+    y = PC2
+  )
+) +
+
+  geom_hline(
+    yintercept = 0,
+    linetype = "dashed",
+    color = "gray40"
+  ) +
+
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    color = "gray40"
+  ) +
+
+  geom_point(
+    aes(
+      fill = variedad,
+      shape = Nivel_ph
+    ),
+    size = 7,
+    color = "black",
+    stroke = 0.8
+  ) +
+
+  scale_fill_manual(
+    values = c(
+      "Blanco" = "#F4D35E",
+      "Morado" = "#8E6BBE"
+    )
+  ) +
+
+  scale_shape_manual(
+    values = c(
+      "Ácido" = 21,
+      "Neutro" = 24,
+      "Alcalino" = 22
+    )
+  ) +
+
+  guides(
+    fill = guide_legend(
+      title = "Variedad",
+      override.aes = list(
+        shape = 21,
+        size = 6,
+        color = "black"
+      )
+    ),
+
+    shape = guide_legend(
+      title = "Nivel de pH",
+      override.aes = list(
+        fill = "white",
+        color = "black",
+        size = 6
+      )
+    )
+  ) +
+
+  labs(
+    title = "Gráfico PCA de individuos",
+
+    x = paste0(
+      "Dim1 (",
+      round(varianza[1], 1),
+      "%)"
+    ),
+
+    y = paste0(
+      "Dim2 (",
+      round(varianza[2], 1),
+      "%)"
+    ),
+
+    fill = "Variedad",
+    shape = "Nivel de pH"
+  ) +
+
+  theme_classic(base_size = 13) +
+
+  theme(
+    plot.title = element_text(
+      face = "bold",
+      hjust = 0.5
+    ),
+
+    axis.title = element_text(face = "bold"),
+
+    axis.text = element_text(
+      color = "black"
+    ),
+
+    legend.title = element_text(
+      face = "bold"
+    )
+  )
+
+grafico_individuos
+```
+
+
+```{r}
+grafico_pca_final <- grafico_variables +
+  grafico_individuos +
+  patchwork::plot_annotation(
+    tag_levels = "a"
+  )
+
+grafico_pca_final
+```
